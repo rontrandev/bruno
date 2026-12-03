@@ -1,7 +1,6 @@
 const os = require('os');
 const fs = require('fs-extra');
-const util = require('util');
-const spawn = util.promisify(require('child_process').spawn);
+const { spawn } = require('child_process');
 const path = require('path');
 
 async function deleteFileIfExists(filePath) {
@@ -15,20 +14,6 @@ async function deleteFileIfExists(filePath) {
     }
   } catch (err) {
     console.error(`Error while checking the existence of ${filePath}: ${err}`);
-  }
-}
-
-async function copyFolderIfExists(srcPath, destPath) {
-  try {
-    const exists = await fs.pathExists(srcPath);
-    if (exists) {
-      await fs.copy(srcPath, destPath);
-      console.log(`${srcPath} has been successfully copied.`);
-    } else {
-      console.log(`${srcPath} was not copied as it does not exist.`);
-    }
-  } catch (err) {
-    console.error(`Error while checking the existence of ${srcPath}: ${err}`);
   }
 }
 
@@ -48,15 +33,15 @@ async function removeSourceMapFiles(directory) {
 }
 
 async function execCommandWithOutput(command) {
-  return new Promise(async (resolve, reject) => {
-    const childProcess = await spawn(command, {
+  return new Promise((resolve, reject) => {
+    const childProcess = spawn(command, {
       stdio: 'inherit',
       shell: true
     });
     childProcess.on('error', (error) => {
       reject(error);
     });
-    childProcess.on('exit', (code) => {
+    childProcess.on('close', (code) => {
       if (code === 0) {
         resolve();
       } else {
@@ -68,8 +53,16 @@ async function execCommandWithOutput(command) {
 
 async function main() {
   try {
+    const rendererIndex = 'packages/bruno-app/dist/index.html';
+    const rendererExists = await fs.stat(rendererIndex).then((stat) => stat.isFile()).catch(() => false);
+    if (!rendererExists) {
+      throw new Error(`Renderer build is missing ${rendererIndex}. Run npm run build:web before packaging.`);
+    }
+
     // Remove out directory
-    await deleteFileIfExists('packages/bruno-electron/out');
+    if (!process.argv.includes('--prepare-only')) {
+      await deleteFileIfExists('packages/bruno-electron/out');
+    }
 
     // Remove web directory
     await deleteFileIfExists('packages/bruno-electron/web');
@@ -79,7 +72,10 @@ async function main() {
     console.log('The directory has been created successfully!');
 
     // Copy build
-    await copyFolderIfExists('packages/bruno-app/dist', 'packages/bruno-electron/web');
+    await fs.copy('packages/bruno-app/dist', 'packages/bruno-electron/web');
+    if (!(await fs.stat('packages/bruno-electron/web/index.html')).isFile()) {
+      throw new Error('The renderer index was not copied into packages/bruno-electron/web.');
+    }
 
     // Update static paths
     const files = await fs.readdir('packages/bruno-electron/web');
@@ -110,6 +106,11 @@ async function main() {
     // Remove sourcemaps
     await removeSourceMapFiles('packages/bruno-electron/web');
 
+    if (process.argv.includes('--prepare-only')) {
+      console.log('Renderer prepared for Electron packaging.');
+      return;
+    }
+
     // Run npm dist command
     console.log('Building the Electron distribution');
 
@@ -126,6 +127,7 @@ async function main() {
     await execCommandWithOutput(`npm run dist:${osArg} --workspace=packages/bruno-electron`);
   } catch (error) {
     console.error('An error occurred:', error);
+    process.exitCode = 1;
   }
 }
 

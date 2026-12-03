@@ -22,7 +22,8 @@ import {
   IconBook,
   IconServer,
   IconFileArrowRight,
-  IconAppWindow
+  IconAppWindow,
+  IconBrandGit
 } from '@tabler/icons';
 import OpenAPISyncIcon from 'components/Icons/OpenAPISync';
 import { toggleCollection, collapseFullCollection, clearSidebarSelection } from 'providers/ReduxStore/slices/collections';
@@ -57,6 +58,7 @@ import useKeybinding from 'hooks/useKeybinding';
 import useKeybindingDisplayText from 'hooks/useKeybindingDisplayText';
 import { useIsMockServerEnabled } from 'utils/mock-server/is-enabled';
 import CreateMockServerModal from 'components/MockServer/CreateMockServerModal';
+import GitChanges from '../GitChanges';
 import useSidebarSelectionClick from 'hooks/useSidebarSelectionClick';
 import { startBlockedDragTracking } from 'utils/dragBlockedCursor';
 
@@ -73,6 +75,7 @@ const CollectionRow = ({ collection, searchText, openBulkMenu, children, isColle
   const [showRemoveCollectionModal, setShowRemoveCollectionModal] = useState(false);
   const [showMoveToWorkspaceModal, setShowMoveToWorkspaceModal] = useState(false);
   const [showCreateMockServerModal, setShowCreateMockServerModal] = useState(false);
+  const [showGitChanges, setShowGitChanges] = useState(false);
   const [dropType, setDropType] = useState(null);
   const [isKeyboardFocused, setIsKeyboardFocused] = useState(false);
   const dispatch = useDispatch();
@@ -499,6 +502,15 @@ const CollectionRow = ({ collection, searchText, openBulkMenu, children, isColle
       type: 'divider'
     },
     {
+      id: 'git-changes',
+      leftSection: IconBrandGit,
+      label: 'Git Changes',
+      onClick: () => {
+        ensureCollectionIsMounted();
+        setShowGitChanges(true);
+      }
+    },
+    {
       id: 'settings',
       leftSection: IconSettings,
       label: 'Settings',
@@ -545,6 +557,7 @@ const CollectionRow = ({ collection, searchText, openBulkMenu, children, isColle
 
   return (
     <StyledWrapper className="flex flex-col">
+      {showGitChanges && collection.mountStatus === 'mounted' && <GitChanges collectionPath={collection.pathname} onClose={() => setShowGitChanges(false)} />}
       {showNewRequestModal && <NewRequest collectionUid={collection.uid} onClose={() => setShowNewRequestModal(false)} />}
       {showNewFolderModal && <NewFolder collectionUid={collection.uid} onClose={() => setShowNewFolderModal(false)} />}
       {showNewAppModal && <NewApp collectionUid={collection.uid} onClose={() => setShowNewAppModal(false)} />}

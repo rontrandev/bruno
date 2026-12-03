@@ -1,0 +1,137 @@
+name: Desktop installers
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform: linux, arch: x64, runner: ubuntu-24.04, targets: 'AppImage deb rpm' }
+          - { platform: linux, arch: arm64, runner: ubuntu-24.04-arm, targets: 'AppImage deb rpm' }
+          - { platform: mac, arch: x64, runner: macos-15-intel, targets: 'dmg pkg zip' }
+          - { platform: mac, arch: arm64, runner: macos-15, targets: 'dmg pkg zip' }
+          - { platform: win, arch: x64, runner: windows-2025, targets: 'nsis' }
+          - { platform: win, arch: arm64, runner: windows-11-arm, targets: 'nsis' }
+    env:
+      RELEASE_PLATFORM: ${{ matrix.platform }}
+      RELEASE_ARCH: ${{ matrix.arch }}
+      RELEASE_TARGETS: ${{ matrix.targets }}
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Install Linux packaging dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm
+      - name: Set up dependencies
+        uses: ./.github/actions/common/setup-node-deps
+      - name: Verify native architecture
+        shell: bash
+        run: node -e "if (process.arch !== process.env.RELEASE_ARCH) throw new Error('Runner and Node architecture do not match the release target')"
+      - name: Build renderer
+        run: npm run build:web
+        shell: bash
+      - name: Prepare renderer for packaging
+        run: node scripts/build-electron.js --prepare-only
+        shell: bash
+      - name: Build installers
+        shell: bash
+        working-directory: packages/bruno-electron
+        run: |
+          npx electron-builder "--$RELEASE_PLATFORM" $RELEASE_TARGETS "--$RELEASE_ARCH" --config electron-builder-release-config.js --publish never
+      - name: Verify packaged renderer and installers
+        run: node scripts/verify-desktop-release.js
+        shell: bash
+      - uses: actions/upload-artifact@v6
+        with:
+          name: desktop-${{ matrix.platform }}-${{ matrix.arch }}
+          path: release-installers/*
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 14
+
+  upload:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: desktop-release-${{ github.event.release.id }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: desktop-*
+          path: installers
+          merge-multiple: false
+      - name: Verify and upload release assets
+        uses: actions/github-script@v8
+        env:
+          RELEASE_ID: ${{ github.event.release.id }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            const releaseId = Number(process.env.RELEASE_ID);
+            if (!Number.isSafeInteger(releaseId) || releaseId <= 0) throw new Error('Invalid release ID');
+            const { owner, repo } = context.repo;
+            const { data: release } = await github.rest.repos.getRelease({ owner, repo, release_id: releaseId });
+            if (release.id !== releaseId || release.tag_name !== process.env.RELEASE_TAG || release.draft) {
+              throw new Error('Release does not match the published event');
+            }
+            if (release.immutable) throw new Error('Release is immutable; GitHub does not allow adding installer assets');
+            const formats = { linux: ['AppImage', 'deb', 'rpm'], mac: ['dmg', 'pkg', 'zip'], win: ['exe'] };
+            const root = 'installers';
+            const dirs = Object.keys(formats).flatMap(platform => ['x64', 'arm64'].map(arch => `desktop-${platform}-${arch}`));
+            const actualDirs = fs.readdirSync(root).sort();
+            if (JSON.stringify(actualDirs) !== JSON.stringify([...dirs].sort())) throw new Error('Unexpected or missing artifact directories');
+            const files = [];
+            const names = new Set();
+            let version;
+            for (const dir of dirs) {
+              const [, platform, arch] = dir.split('-');
+              const entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true });
+              if (entries.length !== formats[platform].length) throw new Error(`Unexpected file count in ${dir}`);
+              for (const extension of formats[platform]) {
+                const suffix = `_${arch}_${platform}.${extension}`;
+                const matches = entries.filter(entry => entry.isFile() && entry.name.startsWith('bruno_') && entry.name.endsWith(suffix));
+                if (matches.length !== 1) throw new Error(`Missing or duplicate ${extension} in ${dir}`);
+                const name = matches[0].name;
+                const fileVersion = name.slice('bruno_'.length, -suffix.length);
+                if (!fileVersion || (version && version !== fileVersion)) throw new Error('Installer versions do not match');
+                version = fileVersion;
+                if (names.has(name)) throw new Error(`Duplicate installer basename: ${name}`);
+                names.add(name);
+                files.push({ name, file: path.join(root, dir, name) });
+              }
+            }
+            const assets = await github.paginate(github.rest.repos.listReleaseAssets, { owner, repo, release_id: releaseId, per_page: 100 });
+            for (const { name, file } of files) {
+              const existing = assets.filter(asset => asset.name === name);
+              if (existing.length > 1) throw new Error(`Multiple release assets named ${name}`);
+              if (existing.length) {
+                if (existing[0].state !== 'uploaded') throw new Error(`Asset ${name} is in ${existing[0].state} state; resolve it before retrying`);
+                core.info(`Keeping existing asset ${name}`);
+                continue;
+              }
+              core.info(`Uploading ${name}`);
+              await github.rest.repos.uploadReleaseAsset({ owner, repo, release_id: releaseId, name, data: fs.readFileSync(file), headers: { 'content-type': 'application/octet-stream' } });
+            }

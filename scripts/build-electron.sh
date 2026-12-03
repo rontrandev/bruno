@@ -1,5 +1,10 @@
 #!/bin/bash
 
+if [ ! -f packages/bruno-app/dist/index.html ]; then
+  echo "Renderer build is missing packages/bruno-app/dist/index.html. Run npm run build:web before packaging." >&2
+  exit 1
+fi
+
 # Remove out directory
 rm -rf packages/bruno-electron/out
 
@@ -10,7 +15,14 @@ rm -rf packages/bruno-electron/web
 mkdir packages/bruno-electron/web
 
 # Copy build
-cp -r packages/bruno-app/dist/* packages/bruno-electron/web
+if ! cp -r packages/bruno-app/dist/* packages/bruno-electron/web; then
+  echo "Failed to copy the renderer build." >&2
+  exit 1
+fi
+if [ ! -f packages/bruno-electron/web/index.html ]; then
+  echo "The renderer index was not copied into packages/bruno-electron/web." >&2
+  exit 1
+fi
 
 
 # Update static paths

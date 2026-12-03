@@ -16,7 +16,7 @@ export const createWorkspace = async (page: Page, workspaceName: string) => {
     await renameInput.fill(workspaceName);
     await renameInput.press('Enter');
 
-    await expect(page.getByText('Workspace created!')).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText('Workspace created!').first()).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId('workspace-name')).toHaveText(workspaceName, { timeout: 5000 });
   });
 };

@@ -6,7 +6,8 @@ jest.mock('../utils/git', () => ({
 }));
 jest.mock('../utils/filesystem', () => ({
   createDirectory: jest.fn(),
-  removeDirectory: jest.fn()
+  removeDirectory: jest.fn(),
+  isValidCollectionDirectory: jest.fn()
 }));
 
 const { getCollectionGitRepoUrl, listBranchesForRemoteUrl } = require('../utils/git');
@@ -61,5 +62,46 @@ describe('handleListRemoteBranches', () => {
     await expect(handleListRemoteBranches({}, { url: '--upload-pack=touch /tmp/pwned' }))
       .rejects.toThrow('Repository URL is not valid');
     expect(listBranchesForRemoteUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe('Git changes IPC authorization', () => {
+  const { ipcMain } = require('electron');
+  const { isValidCollectionDirectory } = require('../utils/filesystem');
+  const gitChanges = require('../utils/git-changes');
+  const registerGitIpc = require('./git');
+  const sender = {};
+  const collectionPath = '/collections/persistent';
+  let handlers;
+  let watcher;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    watcher = { getAllWatcherPaths: () => [collectionPath, '/transient'], tempDirectoryMap: { [collectionPath]: '/transient' } };
+    isValidCollectionDirectory.mockReturnValue(true);
+    registerGitIpc({ webContents: sender }, watcher, (p) => p === '/scratch');
+    handlers = Object.fromEntries(ipcMain.handle.mock.calls);
+  });
+
+  it.each(['get-git-changes', 'stage-git-changes', 'commit-git-changes', 'push-git-changes'])(
+    'rejects untrusted windows and paths for %s',
+    async (channel) => {
+      const handler = handlers['renderer:' + channel];
+      await expect(handler({ sender: {} }, { collectionPath })).rejects.toThrow('loaded local collection');
+      await expect(handler({ sender }, { collectionPath: '/other' })).rejects.toThrow('loaded local collection');
+      await expect(handler({ sender }, { collectionPath: '/transient' })).rejects.toThrow('loaded local collection');
+      watcher.getAllWatcherPaths = () => ['/scratch'];
+      await expect(handler({ sender }, { collectionPath: '/scratch' })).rejects.toThrow('loaded local collection');
+      watcher.getAllWatcherPaths = () => [collectionPath];
+      isValidCollectionDirectory.mockReturnValue(false);
+      await expect(handler({ sender }, { collectionPath })).rejects.toThrow('loaded local collection');
+    }
+  );
+
+  it('uses the exact loaded collection path and redacts credentials from errors', async () => {
+    jest.spyOn(gitChanges, 'getChanges').mockRejectedValueOnce(new Error('fatal https://user:secret@example.com/repo?token=secret'));
+    await expect(handlers['renderer:get-git-changes']({ sender }, { collectionPath }))
+      .rejects.toThrow('https://[redacted]@example.com/repo?[redacted]');
+    expect(gitChanges.getChanges).toHaveBeenCalledWith(collectionPath);
   });
 });

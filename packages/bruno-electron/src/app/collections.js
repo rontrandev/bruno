@@ -202,5 +202,6 @@ module.exports = {
   openCollection,
   openCollectionsByPathname,
   registerScratchCollectionPath,
+  isScratchCollectionPath: (collectionPath) => scratchCollectionPaths.has(path.normalize(collectionPath)),
   validateSchema
 };

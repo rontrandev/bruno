@@ -60,7 +60,9 @@ async function main() {
     }
 
     // Remove out directory
-    await deleteFileIfExists('packages/bruno-electron/out');
+    if (!process.argv.includes('--prepare-only')) {
+      await deleteFileIfExists('packages/bruno-electron/out');
+    }
 
     // Remove web directory
     await deleteFileIfExists('packages/bruno-electron/web');
@@ -103,6 +105,11 @@ async function main() {
 
     // Remove sourcemaps
     await removeSourceMapFiles('packages/bruno-electron/web');
+
+    if (process.argv.includes('--prepare-only')) {
+      console.log('Renderer prepared for Electron packaging.');
+      return;
+    }
 
     // Run npm dist command
     console.log('Building the Electron distribution');

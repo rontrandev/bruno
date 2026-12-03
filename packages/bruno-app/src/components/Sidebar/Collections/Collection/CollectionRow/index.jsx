@@ -22,7 +22,8 @@ import {
   IconBook,
   IconServer,
   IconFileArrowRight,
-  IconAppWindow
+  IconAppWindow,
+  IconBrandGit
 } from '@tabler/icons';
 import OpenAPISyncIcon from 'components/Icons/OpenAPISync';
 import { toggleCollection, collapseFullCollection, clearSidebarSelection } from 'providers/ReduxStore/slices/collections';
@@ -502,6 +503,7 @@ const CollectionRow = ({ collection, searchText, openBulkMenu, children, isColle
     },
     {
       id: 'git-changes',
+      leftSection: IconBrandGit,
       label: 'Git Changes',
       onClick: () => {
         ensureCollectionIsMounted();
